@@ -742,6 +742,33 @@
                             "url": "./assets/img/dorfrivalen.jpg",
                             "alt": "A floating hexagonal island with forests, fields, mountains, and colorful villages in Dorfrivalen"
                         }
+                    },
+                    {
+                        "desc": "Driftborn",
+                        "author": "by Brett Swindells",
+                        "link": "https://driftborn.space/",
+                        "img": {
+                            "url": "./assets/img/driftborn.jpg",
+                            "alt": "A spacecraft leaving a cross-shaped space station amid glowing clouds in Driftborn"
+                        }
+                    },
+                    {
+                        "desc": "Full Send Survive",
+                        "author": "by Full Send Work",
+                        "link": "https://fullsendsurvive.com/",
+                        "img": {
+                            "url": "./assets/img/fullSendSurvive.jpg",
+                            "alt": "A warrior surrounded by a skeleton horde and glowing combat effects in Full Send Survive"
+                        }
+                    },
+                    {
+                        "desc": "Space Ranger",
+                        "author": "by Leandro Roggerone",
+                        "link": "https://leostereo.github.io/space_ranger_poc/",
+                        "img": {
+                            "url": "./assets/img/spaceRanger.jpg",
+                            "alt": "Space Ranger artwork with an armored ranger firing a blaster from a hoverboard above a neon city"
+                        }
                     }
                 ]
             }
