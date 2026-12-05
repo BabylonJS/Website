@@ -281,19 +281,29 @@ async function getSceneRenderMetrics(page) {
     });
 }
 
-function countChangedSamples(before, after, width, height) {
+function countChangedSamples(
+    before,
+    after,
+    beforeWidth,
+    beforeHeight,
+    afterWidth = beforeWidth,
+    afterHeight = beforeHeight
+) {
     let changedSamples = 0;
     const step = 12;
     const threshold = 18;
+    const width = Math.min(beforeWidth, afterWidth);
+    const height = Math.min(beforeHeight, afterHeight);
 
     for (let y = 0; y < height; y += step) {
         for (let x = 0; x < width; x += step) {
-            const index = (y * width + x) * 4;
+            const beforeIndex = (y * beforeWidth + x) * 4;
+            const afterIndex = (y * afterWidth + x) * 4;
             const delta =
-                Math.abs(before[index] - after[index]) +
-                Math.abs(before[index + 1] - after[index + 1]) +
-                Math.abs(before[index + 2] - after[index + 2]) +
-                Math.abs(before[index + 3] - after[index + 3]);
+                Math.abs(before[beforeIndex] - after[afterIndex]) +
+                Math.abs(before[beforeIndex + 1] - after[afterIndex + 1]) +
+                Math.abs(before[beforeIndex + 2] - after[afterIndex + 2]) +
+                Math.abs(before[beforeIndex + 3] - after[afterIndex + 3]);
 
             if (delta > threshold) {
                 changedSamples++;
@@ -471,17 +481,42 @@ try {
                         box.x + box.width * (interaction.x ?? 0.5),
                         box.y + box.height * (interaction.y ?? 0.5)
                     );
-                    await page.waitForTimeout(interaction.waitMs || 750);
+                    const waitMs = interaction.waitMs || 750;
+                    const minimumChangedSamples = interaction.minimumChangedSamples || 25;
+                    const interactionSettleTimeoutMs = interaction.settleTimeoutMs ?? Math.max(waitMs, 6000);
+                    await page.waitForTimeout(waitMs);
                     await waitForAnimationFramePair(page);
 
-                    const afterInteraction = await sampleCanvas(page, canvas, timeoutMs);
-                    const changedSamples = countChangedSamples(
+                    let afterInteraction = await sampleCanvas(page, canvas, timeoutMs);
+                    let changedSamples = countChangedSamples(
                         canvasPixels,
                         afterInteraction.pixels,
                         canvasStats.width,
-                        canvasStats.height
+                        canvasStats.height,
+                        afterInteraction.stats.width,
+                        afterInteraction.stats.height
                     );
-                    const minimumChangedSamples = interaction.minimumChangedSamples || 25;
+
+                    // Direct canvas readback bypasses CSS opacity fade-ins and HUD overlays, so
+                    // frame-driven interactions (such as Boom's per-frame particle step) can need
+                    // a few extra frames under software WebGL in CI to cross the pixel-diff threshold.
+                    const interactionDeadline = Date.now() + interactionSettleTimeoutMs;
+                    while (changedSamples < minimumChangedSamples && Date.now() < interactionDeadline) {
+                        await waitForAnimationFramePair(page);
+                        await page.waitForTimeout(150);
+                        afterInteraction = await sampleCanvas(page, canvas, timeoutMs);
+                        const nextChangedSamples = countChangedSamples(
+                            canvasPixels,
+                            afterInteraction.pixels,
+                            canvasStats.width,
+                            canvasStats.height,
+                            afterInteraction.stats.width,
+                            afterInteraction.stats.height
+                        );
+                        if (nextChangedSamples > changedSamples) {
+                            changedSamples = nextChangedSamples;
+                        }
+                    }
 
                     if (changedSamples < minimumChangedSamples) {
                         failures.push(
