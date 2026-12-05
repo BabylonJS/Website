@@ -236,7 +236,7 @@
           {
             "desc": "Node Geometry",
 
-            "link": "https://playground.babylonjs.com/#18WTCK",
+            "link": "https://playground.babylonjs.com/#18WTCK#409",
             "img": {
               "url": "/featureDemos/assets/img/nodeGeometryCemetery.jpg",
               "alt": "Low-Poly Cemetery"
@@ -326,7 +326,7 @@
           {
             "desc": "Underwater",
 
-            "link": "https://playground.babylonjs.com/#LPTLZM#291",
+            "link": "https://playground.babylonjs.com/#LPTLZM#317",
             "img": {
               "url": "/community/assets/img/shipHelm.jpg",
               "alt": "Underwater"
@@ -389,7 +389,7 @@
           {
             "desc": "Hex Board Islands",
 
-            "link": "https://playground.babylonjs.com/#XEP0ZD#6",
+            "link": "https://playground.babylonjs.com/#XEP0ZD#288",
             "img": {
               "url": "/community/assets/img/hexes.jpg",
               "alt": "Hex Board Islands"
@@ -398,7 +398,7 @@
           {
             "desc": "Weapons",
 
-            "link": "https://www.babylonjs-playground.com/#I6V1ST#260",
+            "link": "https://playground.babylonjs.com/#I6V1ST#261",
             "img": {
               "url": "/community/assets/img/weapon.jpg",
               "alt": "Weapons"
@@ -407,7 +407,7 @@
           {
             "desc": "Octopus & Ball",
 
-            "link": "https://playground.babylonjs.com/#8MAF6E",
+            "link": "https://playground.babylonjs.com/#8MAF6E#451",
             "img": {
               "url": "/community/assets/img/octopus.jpg",
               "alt": "Octopus & Ball"
@@ -416,7 +416,7 @@
           {
             "desc": "Ecommerce Hotspots",
 
-            "link": "https://playground.babylonjs.com/#8JDEIZ",
+            "link": "https://playground.babylonjs.com/#8JDEIZ#432",
             "img": {
               "url": "/community/assets/img/hotspots.jpg",
               "alt": "Ecommerce Hotspots"
@@ -443,7 +443,7 @@
           {
             "desc": "D20",
 
-            "link": "https://playground.babylonjs.com/#UUXABN#8",
+            "link": "https://playground.babylonjs.com/#UUXABN#246",
             "img": {
               "url": "/community/assets/img/d20.jpg",
               "alt": "D20"
@@ -452,7 +452,7 @@
           {
             "desc": "Sheen Demo",
 
-            "link": "https://playground.babylonjs.com/#6K2EY0",
+            "link": "https://playground.babylonjs.com/#6K2EY0#40",
             "img": {
               "url": "/community/assets/img/sheen.jpg",
               "alt": "Sheen Demo"
@@ -479,7 +479,7 @@
           {
             "desc": "Anisotropy Demo",
 
-            "link": "https://playground.babylonjs.com/#1EISUM#3",
+            "link": "https://playground.babylonjs.com/#1EISUM#66",
             "img": {
               "url": "/community/assets/img/anisotropy.jpg",
               "alt": "Anisotropy Demo"
@@ -506,7 +506,7 @@
           {
             "desc": "Polar Coordinates",
 
-            "link": "https://www.babylonjs-playground.com/#EED2HJ",
+            "link": "https://playground.babylonjs.com/#EED2HJ#46",
             "img": {
               "url": "/community/assets/img/polarCoordinates.jpg",
               "alt": "Polar Coordinates"
@@ -515,7 +515,7 @@
           {
             "desc": "Triplanar Projection",
 
-            "link": "https://playground.babylonjs.com/#DFQVK5",
+            "link": "https://playground.babylonjs.com/#DFQVK5#74",
             "img": {
               "url": "/community/assets/img/triplanarProjection.jpg",
               "alt": "Triplanar Projection"
@@ -524,7 +524,7 @@
           {
             "desc": "LUT Demo",
 
-            "link": "https://playground.babylonjs.com/#YIY1QQ",
+            "link": "https://playground.babylonjs.com/#YIY1QQ#105",
             "img": {
               "url": "/community/assets/img/LUT.jpg",
               "alt": "LUT Demo"
@@ -533,7 +533,7 @@
           {
             "desc": "Sub Emitters",
 
-            "link": "https://playground.babylonjs.com/#Y9RUL5#191",
+            "link": "https://playground.babylonjs.com/#Y9RUL5#221",
             "img": {
               "url": "/featureDemos/assets/img/subemitter.jpg",
               "alt": "Green characters raining down the screen"

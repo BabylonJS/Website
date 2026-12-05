@@ -18,9 +18,11 @@ export async function createHillValleyScene(engine: Engine): Promise<Scene> {
     if (scene.activeCamera) {
         (scene.activeCamera as FreeCamera).applyGravity = true;
     }
-    scene.createOrUpdateSelectionOctree();
-    for (const material of scene.materials) {
-        material.checkReadyOnEveryCall = false;
-    }
+    scene.executeWhenReady(() => {
+        scene.createOrUpdateSelectionOctree();
+        for (const material of scene.materials) {
+            material.checkReadyOnEveryCall = false;
+        }
+    });
     return scene;
 }

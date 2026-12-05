@@ -97,6 +97,7 @@ const address = server.address();
 const baseUrl = `http://127.0.0.1:${address.port}`;
 
 const browser = await chromium.launch({
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
     args: ["--ignore-gpu-blocklist", "--use-gl=swiftshader"],
 });
 
@@ -125,15 +126,75 @@ async function getCanvasBox(page, canvas, timeoutMs) {
     return { x, y, width, height };
 }
 
-async function sampleCanvas(page, canvas, timeoutMs) {
+const overlaySelector = '#toolbar, #fps, #status, #sourceLink, #notSupported, [id^="babylonjsLoadingDiv"]';
+
+async function captureCanvasPng(page, canvas, timeoutMs) {
+    // Prefer direct canvas bitmap readback so HTML HUD overlays and fading loading screens
+    // cannot mask a blank WebGL/WebGPU canvas. Fall back to an overlay-hidden screenshot
+    // for transferred OffscreenCanvas elements where toDataURL() is unavailable.
+    try {
+        const dataUrl = await canvas.evaluate((element) => {
+            if (!(element instanceof HTMLCanvasElement) || element.width === 0 || element.height === 0) {
+                return null;
+            }
+            try {
+                return element.toDataURL("image/png");
+            } catch {
+                return null;
+            }
+        });
+        if (dataUrl && dataUrl.startsWith("data:image/png;base64,")) {
+            const buffer = Buffer.from(dataUrl.slice("data:image/png;base64,".length), "base64");
+            const { data } = await sharp(buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+            let hasOpaquePixel = false;
+            for (let i = 3; i < data.length; i += 48) {
+                if (data[i] > 0) {
+                    hasOpaquePixel = true;
+                    break;
+                }
+            }
+            if (hasOpaquePixel) {
+                return buffer;
+            }
+        }
+    } catch {
+        // Fall through to overlay-hidden page screenshot.
+    }
+
     const clip = await getCanvasBox(page, canvas, timeoutMs);
-    const screenshot = await page.screenshot({ clip, timeout: timeoutMs });
+    await page.evaluate((selector) => {
+        for (const el of document.querySelectorAll(selector)) {
+            if (el instanceof HTMLElement) {
+                el.dataset.__prevRenderCheckVisibility = el.style.visibility;
+                el.style.visibility = "hidden";
+            }
+        }
+    }, overlaySelector);
+
+    try {
+        return await page.screenshot({ clip, timeout: timeoutMs });
+    } finally {
+        await page.evaluate((selector) => {
+            for (const el of document.querySelectorAll(selector)) {
+                if (el instanceof HTMLElement) {
+                    el.style.visibility = el.dataset.__prevRenderCheckVisibility || "";
+                    delete el.dataset.__prevRenderCheckVisibility;
+                }
+            }
+        }, overlaySelector);
+    }
+}
+
+async function sampleCanvas(page, canvas, timeoutMs) {
+    const screenshot = await captureCanvasPng(page, canvas, timeoutMs);
     const image = sharp(screenshot).ensureAlpha();
     const metadata = await image.metadata();
     const pixels = await image.raw().toBuffer();
     let coloredSamples = 0;
     let transparentSamples = 0;
     const step = 12;
+    const buckets = new Map();
+    const opaqueSamples = [];
 
     for (let y = 0; y < metadata.height; y += step) {
         for (let x = 0; x < metadata.width; x += step) {
@@ -145,11 +206,45 @@ async function sampleCanvas(page, canvas, timeoutMs) {
 
             if (alpha === 0) {
                 transparentSamples++;
+                continue;
             }
 
-            if (alpha > 0 && (red > 8 || green > 8 || blue > 8)) {
+            if (red > 8 || green > 8 || blue > 8) {
                 coloredSamples++;
             }
+
+            const bucketKey = `${red >> 4},${green >> 4},${blue >> 4}`;
+            const bucket = buckets.get(bucketKey);
+            if (bucket) {
+                bucket.count++;
+                bucket.red += red;
+                bucket.green += green;
+                bucket.blue += blue;
+            } else {
+                buckets.set(bucketKey, { count: 1, red, green, blue });
+            }
+            opaqueSamples.push(red, green, blue);
+        }
+    }
+
+    let dominant = { count: 0, red: 0, green: 0, blue: 0 };
+    for (const bucket of buckets.values()) {
+        if (bucket.count > dominant.count) {
+            dominant = bucket;
+        }
+    }
+    const domRed = dominant.count ? Math.round(dominant.red / dominant.count) : 0;
+    const domGreen = dominant.count ? Math.round(dominant.green / dominant.count) : 0;
+    const domBlue = dominant.count ? Math.round(dominant.blue / dominant.count) : 0;
+
+    let nonDominantSamples = 0;
+    for (let i = 0; i < opaqueSamples.length; i += 3) {
+        const delta =
+            Math.abs(opaqueSamples[i] - domRed) +
+            Math.abs(opaqueSamples[i + 1] - domGreen) +
+            Math.abs(opaqueSamples[i + 2] - domBlue);
+        if (delta > 24) {
+            nonDominantSamples++;
         }
     }
 
@@ -160,10 +255,30 @@ async function sampleCanvas(page, canvas, timeoutMs) {
             width: metadata.width,
             height: metadata.height,
             coloredSamples,
+            nonDominantSamples,
+            distinctColorBuckets: buckets.size,
+            dominantRgb: [domRed, domGreen, domBlue],
             transparentSamples,
         },
         pixels,
     };
+}
+
+async function getSceneRenderMetrics(page) {
+    return await page.evaluate(() => {
+        const scene = window.__babylonDemo?.scene;
+        if (!scene) {
+            return null;
+        }
+        const cameraPostProcesses = scene.activeCamera?._postProcesses?.filter(Boolean).length ?? 0;
+        return {
+            totalMeshes: scene.meshes?.length ?? 0,
+            activeMeshes: scene.getActiveMeshes?.()?.length ?? 0,
+            particleSystems: scene.particleSystems?.length ?? 0,
+            spriteManagers: scene.spriteManagers?.length ?? 0,
+            postProcesses: (scene.postProcesses?.length ?? 0) + cameraPostProcesses,
+        };
+    });
 }
 
 function countChangedSamples(before, after, width, height) {
@@ -212,27 +327,80 @@ async function waitForDemoReady(page, timeoutMs) {
 
 async function checkCanvas(page, locator, demo, timeoutMs, label) {
     const minimumColoredSamples = demo.renderCheck?.minimumColoredSamples || 50;
+    const minimumNonDominantSamples = demo.renderCheck?.minimumNonDominantSamples ?? 10;
+    const minimumDistinctColors = demo.renderCheck?.minimumDistinctColors ?? 3;
+    const checkSceneGeometry = label === "primary" && !demo.renderCheck?.allowZeroActiveMeshes;
     // Heavier scenes (large .babylon/glTF assets, post-process pipelines) can take several
     // render-loop iterations to fully paint, especially under the software renderer used in
     // CI. Rather than judging a single early frame, keep rendering and re-sampling until the
-    // canvas reaches the expected coverage or the settle deadline passes. Genuinely blank
-    // demos still fail once the deadline elapses.
+    // canvas reaches the expected coverage and color variety or the settle deadline passes.
+    // Genuinely blank or uniform-color demos (all-black, all-white, clearColor-only) still
+    // fail once the deadline elapses.
     const settleTimeoutMs = demo.renderCheck?.settleTimeoutMs ?? 8000;
     const deadline = Date.now() + settleTimeoutMs;
 
+    const passesSample = (sample, metrics) => {
+        if (
+            sample.stats.coloredSamples < minimumColoredSamples ||
+            sample.stats.nonDominantSamples < minimumNonDominantSamples ||
+            sample.stats.distinctColorBuckets < minimumDistinctColors
+        ) {
+            return false;
+        }
+        if (
+            checkSceneGeometry &&
+            metrics &&
+            metrics.totalMeshes > 0 &&
+            metrics.activeMeshes === 0 &&
+            metrics.particleSystems === 0 &&
+            metrics.spriteManagers === 0 &&
+            metrics.postProcesses === 0
+        ) {
+            return false;
+        }
+        return true;
+    };
+
+    const scoreSample = (sample) =>
+        sample.stats.nonDominantSamples * 1000 + sample.stats.distinctColorBuckets * 10 + sample.stats.coloredSamples;
+
     let best = await sampleCanvas(page, locator, timeoutMs);
-    while (best.stats.coloredSamples < minimumColoredSamples && Date.now() < deadline) {
+    let bestMetrics = checkSceneGeometry ? await getSceneRenderMetrics(page) : null;
+    while (!passesSample(best, bestMetrics) && Date.now() < deadline) {
         await waitForAnimationFramePair(page);
         await page.waitForTimeout(150);
         const next = await sampleCanvas(page, locator, timeoutMs);
-        if (next.stats.coloredSamples >= best.stats.coloredSamples) {
+        const nextMetrics = checkSceneGeometry ? await getSceneRenderMetrics(page) : null;
+        if (passesSample(next, nextMetrics) || scoreSample(next) >= scoreSample(best)) {
             best = next;
+            bestMetrics = nextMetrics;
         }
     }
 
     if (best.stats.coloredSamples < minimumColoredSamples) {
         failures.push(
             `${demo.slug}: ${label} canvas check failed (${JSON.stringify(best.stats)}, expected at least ${minimumColoredSamples} colored samples)`
+        );
+    } else if (
+        best.stats.nonDominantSamples < minimumNonDominantSamples ||
+        best.stats.distinctColorBuckets < minimumDistinctColors
+    ) {
+        failures.push(
+            `${demo.slug}: ${label} canvas appears blank or uniform (${JSON.stringify(best.stats)}, expected at least ${minimumNonDominantSamples} non-dominant samples and ${minimumDistinctColors} distinct color buckets)`
+        );
+    }
+
+    if (
+        checkSceneGeometry &&
+        bestMetrics &&
+        bestMetrics.totalMeshes > 0 &&
+        bestMetrics.activeMeshes === 0 &&
+        bestMetrics.particleSystems === 0 &&
+        bestMetrics.spriteManagers === 0 &&
+        bestMetrics.postProcesses === 0
+    ) {
+        failures.push(
+            `${demo.slug}: scene has ${bestMetrics.totalMeshes} meshes but 0 active meshes (${JSON.stringify(bestMetrics)})`
         );
     }
 
