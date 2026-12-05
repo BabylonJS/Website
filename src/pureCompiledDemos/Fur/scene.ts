@@ -12,6 +12,7 @@ export function createFurScene(engine: Engine, canvas: HTMLCanvasElement): Scene
     fur.diffuseColor = new Color3(0.85, 0.55, 0.28);
     fur.furColor = new Color3(0.95, 0.75, 0.45);
     fur.furLength = 0.8;
+    fur.furSpacing = 0.8;
     fur.furDensity = 18;
     fur.furTexture = FurMaterial.GenerateTexture("furTexture", scene);
     sphere.material = fur;
