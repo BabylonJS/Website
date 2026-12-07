@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
@@ -85,21 +86,27 @@ export async function getCanvasVisibility(canvas) {
         }
         const rect = element.getBoundingClientRect();
         const hasRect = rect.width > 0 && rect.height > 0;
+        const elementStyle = window.getComputedStyle(element);
         let effectiveOpacity = 1;
         let current = element;
         while (current) {
-            const style = window.getComputedStyle(current);
+            const style = current === element ? elementStyle : window.getComputedStyle(current);
             if (style.display === "none") {
                 return { visible: false, hasRect, effectiveOpacity: 0, reason: "display: none" };
-            }
-            if (style.visibility === "hidden" || style.visibility === "collapse") {
-                return { visible: false, hasRect, effectiveOpacity: 0, reason: `visibility: ${style.visibility}` };
             }
             const opacity = Number.parseFloat(style.opacity);
             if (Number.isFinite(opacity)) {
                 effectiveOpacity *= opacity;
             }
             current = current.parentElement;
+        }
+        if (elementStyle.visibility === "hidden" || elementStyle.visibility === "collapse") {
+            return {
+                visible: false,
+                hasRect,
+                effectiveOpacity: 0,
+                reason: `visibility: ${elementStyle.visibility}`,
+            };
         }
         if (!hasRect) {
             return {
@@ -167,14 +174,16 @@ export async function captureCanvasPng(page, canvas, timeoutMs) {
     try {
         return await page.screenshot({ clip, timeout: timeoutMs });
     } finally {
-        await page.evaluate((selector) => {
-            for (const el of document.querySelectorAll(selector)) {
-                if (el instanceof HTMLElement) {
-                    el.style.visibility = el.dataset.__prevRenderCheckVisibility || "";
-                    delete el.dataset.__prevRenderCheckVisibility;
+        await page
+            .evaluate((selector) => {
+                for (const el of document.querySelectorAll(selector)) {
+                    if (el instanceof HTMLElement) {
+                        el.style.visibility = el.dataset.__prevRenderCheckVisibility || "";
+                        delete el.dataset.__prevRenderCheckVisibility;
+                    }
                 }
-            }
-        }, overlaySelector);
+            }, overlaySelector)
+            .catch(() => {});
     }
 }
 
@@ -643,7 +652,21 @@ async function runRenderChecks() {
     console.log(`Checked ${demos.length} compiled demo${demos.length === 1 ? "" : "s"}.`);
 }
 
-const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMainModule) {
+function resolveCanonicalPath(filePath) {
+    try {
+        return realpathSync(filePath);
+    } catch {
+        return path.resolve(filePath);
+    }
+}
+
+export function isMainModule(entryPath = process.argv[1], moduleUrl = import.meta.url) {
+    if (!entryPath) {
+        return false;
+    }
+    return resolveCanonicalPath(entryPath) === resolveCanonicalPath(fileURLToPath(moduleUrl));
+}
+
+if (isMainModule()) {
     await runRenderChecks();
 }

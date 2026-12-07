@@ -1,12 +1,84 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { chromium } from "playwright";
 import { checkCanvas } from "./check-render.mjs";
 
+const execFileAsync = promisify(execFile);
 const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
+const checkRenderScriptPath = fileURLToPath(new URL("./check-render.mjs", import.meta.url));
+
+async function drawOffscreenCanvasInWorker(page, canvasId, workerSrc, timeoutMs = 3000) {
+    return await page.evaluate(
+        async ({ id, src, timeout }) => {
+            const workerCanvas = document.getElementById(id);
+            const offscreen = workerCanvas.transferControlToOffscreen();
+            const blobUrl = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+            let worker = null;
+            let timerId = null;
+            let settled = false;
+            try {
+                worker = new Worker(blobUrl);
+                window.__testWorker = worker;
+                await new Promise((resolve, reject) => {
+                    const fail = (error) => {
+                        if (settled) {
+                            return;
+                        }
+                        settled = true;
+                        reject(error);
+                    };
+                    timerId = window.setTimeout(() => {
+                        fail(new Error(`Offscreen worker timed out after ${timeout}ms`));
+                    }, timeout);
+                    worker.onmessage = (event) => {
+                        if (settled) {
+                            return;
+                        }
+                        settled = true;
+                        if (event.data === "drawn") {
+                            resolve();
+                        } else {
+                            reject(new Error(`Unexpected Offscreen worker message: ${String(event.data)}`));
+                        }
+                    };
+                    worker.onerror = (event) => {
+                        event.preventDefault();
+                        fail(new Error(`Offscreen worker error: ${event.message || "unknown error"}`));
+                    };
+                    worker.onmessageerror = () => {
+                        fail(new Error("Offscreen worker messageerror"));
+                    };
+                    worker.postMessage({ canvas: offscreen }, [offscreen]);
+                });
+                workerCanvas.style.transition = "none";
+                workerCanvas.style.opacity = "1";
+            } catch (error) {
+                worker?.terminate();
+                if (window.__testWorker === worker) {
+                    window.__testWorker = null;
+                }
+                throw error;
+            } finally {
+                if (timerId !== null) {
+                    window.clearTimeout(timerId);
+                }
+                if (worker) {
+                    worker.onmessage = null;
+                    worker.onerror = null;
+                    worker.onmessageerror = null;
+                }
+                URL.revokeObjectURL(blobUrl);
+            }
+        },
+        { id: canvasId, src: workerSrc, timeout: timeoutMs }
+    );
+}
 
 describe("check-render regression coverage", () => {
     let browser;
@@ -192,6 +264,61 @@ describe("check-render regression coverage", () => {
                 fadeInFailures
             );
             assert.deepEqual(fadeInFailures, []);
+
+            // 4. Ancestor visibility: hidden rejects inherited canvas, but a descendant canvas
+            // with explicit visibility: visible overrides it per CSS and passes.
+            await page.evaluate(() => {
+                const wrap = document.getElementById("wrap");
+                const el = document.getElementById("c");
+                wrap.style.opacity = "1";
+                wrap.style.visibility = "hidden";
+                el.style.transition = "none";
+                el.style.opacity = "1";
+                el.style.visibility = "";
+            });
+            const inheritedHiddenFailures = [];
+            await checkCanvas(
+                page,
+                canvas,
+                { slug: "inherited-visibility-hidden", renderCheck: { settleTimeoutMs: 300 } },
+                5000,
+                "primary",
+                inheritedHiddenFailures
+            );
+            assert.equal(inheritedHiddenFailures.length, 1);
+            assert.match(inheritedHiddenFailures[0], /visibility: hidden/);
+
+            await page.evaluate(() => {
+                document.getElementById("c").style.visibility = "visible";
+            });
+            const overriddenVisibleFailures = [];
+            await checkCanvas(
+                page,
+                canvas,
+                { slug: "overridden-visibility-visible", renderCheck: { settleTimeoutMs: 300 } },
+                5000,
+                "primary",
+                overriddenVisibleFailures
+            );
+            assert.deepEqual(overriddenVisibleFailures, []);
+
+            // 5. Ancestor display: none cannot be overridden by a descendant and still fails.
+            await page.evaluate(() => {
+                const wrap = document.getElementById("wrap");
+                wrap.style.visibility = "visible";
+                wrap.style.display = "none";
+            });
+            const ancestorDisplayNoneFailures = [];
+            await checkCanvas(
+                page,
+                canvas,
+                { slug: "ancestor-display-none", renderCheck: { settleTimeoutMs: 300 } },
+                5000,
+                "primary",
+                ancestorDisplayNoneFailures
+            );
+            assert.equal(ancestorDisplayNoneFailures.length, 1);
+            assert.match(ancestorDisplayNoneFailures[0], /display: none/);
         } finally {
             await page.close();
         }
@@ -204,7 +331,7 @@ describe("check-render regression coverage", () => {
         const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
         try {
             await page.setContent(htmlWithoutModule);
-            await page.evaluate(async () => {
+            await page.evaluate(() => {
                 const loading = document.getElementById("loading");
                 if (loading) {
                     loading.classList.add("hidden");
@@ -223,26 +350,19 @@ describe("check-render regression coverage", () => {
                 const workerCanvas = document.getElementById("workerRenderCanvas");
                 workerCanvas.width = 480;
                 workerCanvas.height = 400;
-                const offscreen = workerCanvas.transferControlToOffscreen();
-                const workerSrc = `
+            });
+            await drawOffscreenCanvasInWorker(
+                page,
+                "workerRenderCanvas",
+                `
                     self.onmessage = (e) => {
                         const ctx = e.data.canvas.getContext("2d");
                         ctx.fillStyle = "#ffffff";
                         ctx.fillRect(0, 0, e.data.canvas.width, e.data.canvas.height);
                         requestAnimationFrame(() => self.postMessage("drawn"));
                     };
-                `;
-                const blobUrl = URL.createObjectURL(new Blob([workerSrc], { type: "text/javascript" }));
-                const worker = new Worker(blobUrl);
-                window.__testWorker = worker;
-                await new Promise((resolve) => {
-                    worker.onmessage = () => resolve();
-                    worker.postMessage({ canvas: offscreen }, [offscreen]);
-                });
-                URL.revokeObjectURL(blobUrl);
-                workerCanvas.style.transition = "none";
-                workerCanvas.style.opacity = "1";
-            });
+                `
+            );
 
             // Verify #labelWorker is genuinely visible over the worker canvas before the check.
             const labelVisibilityBefore = await page.evaluate(
@@ -271,6 +391,94 @@ describe("check-render regression coverage", () => {
         } finally {
             await page.evaluate(() => window.__testWorker?.terminate()).catch(() => {});
             await page.close();
+        }
+    });
+
+    it("rejects promptly and cleans up worker resources when an Offscreen fixture worker throws or stalls", async () => {
+        const page = await browser.newPage({ viewport: { width: 480, height: 320 } });
+        try {
+            await page.setContent(`
+                <!doctype html>
+                <html>
+                    <body style="margin:0;background:#000">
+                        <canvas id="errCanvas" width="160" height="120"></canvas>
+                        <canvas id="hangCanvas" width="160" height="120"></canvas>
+                    </body>
+                </html>
+            `);
+            await page.evaluate(() => {
+                window.__revokedBlobUrls = [];
+                const origRevoke = URL.revokeObjectURL;
+                URL.revokeObjectURL = (url) => {
+                    window.__revokedBlobUrls.push(url);
+                    return origRevoke.call(URL, url);
+                };
+            });
+
+            await assert.rejects(
+                drawOffscreenCanvasInWorker(
+                    page,
+                    "errCanvas",
+                    `
+                        self.onmessage = () => {
+                            throw new Error("worker boom");
+                        };
+                    `,
+                    2000
+                ),
+                /Offscreen worker error.*worker boom/
+            );
+            const afterError = await page.evaluate(() => ({
+                activeWorker: window.__testWorker,
+                revokedCount: window.__revokedBlobUrls.length,
+            }));
+            assert.equal(afterError.activeWorker, null);
+            assert.equal(afterError.revokedCount, 1);
+
+            await assert.rejects(
+                drawOffscreenCanvasInWorker(
+                    page,
+                    "hangCanvas",
+                    `
+                        self.onmessage = () => {};
+                    `,
+                    150
+                ),
+                /Offscreen worker timed out after 150ms/
+            );
+            const afterTimeout = await page.evaluate(() => ({
+                activeWorker: window.__testWorker,
+                revokedCount: window.__revokedBlobUrls.length,
+            }));
+            assert.equal(afterTimeout.activeWorker, null);
+            assert.equal(afterTimeout.revokedCount, 2);
+        } finally {
+            await page.evaluate(() => window.__testWorker?.terminate()).catch(() => {});
+            await page.close();
+        }
+    });
+
+    it("executes the CLI entrypoint when invoked through a symlink", async (t) => {
+        const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "check-render-symlink-"));
+        const symlinkPath = path.join(tempDir, "check-render-link.mjs");
+        try {
+            try {
+                await fs.symlink(checkRenderScriptPath, symlinkPath);
+            } catch (error) {
+                if (process.platform === "win32" && error?.code === "EPERM") {
+                    t.skip("symlink creation requires elevated permissions on Windows");
+                    return;
+                }
+                throw error;
+            }
+            const { stdout } = await execFileAsync(process.execPath, [symlinkPath], {
+                cwd: repoRoot,
+                env: { ...process.env, DEMOS: "__nonexistent_demo_for_symlink_test__" },
+                timeout: 10000,
+            });
+            assert.match(stdout, /No compiled demos selected for render checks\./);
+        } finally {
+            await fs.rm(tempDir, { recursive: true, force: true });
         }
     });
 });
