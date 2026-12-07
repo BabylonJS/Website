@@ -7,7 +7,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
-import { checkCanvas } from "./check-render.mjs";
+import { captureCanvasPng, checkCanvas } from "./check-render.mjs";
 
 const execFileAsync = promisify(execFile);
 const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
@@ -319,6 +319,29 @@ describe("check-render regression coverage", () => {
             );
             assert.equal(ancestorDisplayNoneFailures.length, 1);
             assert.match(ancestorDisplayNoneFailures[0], /display: none/);
+
+            // 6. Canvas positioned entirely outside the viewport fails even with valid rendered pixels.
+            await page.evaluate(() => {
+                const wrap = document.getElementById("wrap");
+                const el = document.getElementById("c");
+                wrap.style.display = "block";
+                wrap.style.opacity = "1";
+                el.style.position = "fixed";
+                el.style.left = "-1000px";
+                el.style.top = "0px";
+                el.style.opacity = "1";
+            });
+            const offViewportFailures = [];
+            await checkCanvas(
+                page,
+                canvas,
+                { slug: "off-viewport", renderCheck: { settleTimeoutMs: 300 } },
+                5000,
+                "primary",
+                offViewportFailures
+            );
+            assert.equal(offViewportFailures.length, 1);
+            assert.match(offViewportFailures[0], /outside viewport/);
         } finally {
             await page.close();
         }
@@ -479,6 +502,103 @@ describe("check-render regression coverage", () => {
             assert.match(stdout, /No compiled demos selected for render checks\./);
         } finally {
             await fs.rm(tempDir, { recursive: true, force: true });
+        }
+    });
+
+    it("propagates overlay restoration errors after a successful capture and preserves screenshot errors when both fail", async () => {
+        const page = await browser.newPage({ viewport: { width: 480, height: 320 } });
+        try {
+            await page.setContent(`
+                <!doctype html>
+                <html>
+                    <body style="margin:0;background:#000">
+                        <div id="labelWorker" style="position:fixed;top:0;left:0;color:#fff">Worker</div>
+                        <canvas id="c" width="480" height="320" style="display:block;width:480px;height:320px;opacity:1"></canvas>
+                    </body>
+                </html>
+            `);
+            await drawOffscreenCanvasInWorker(
+                page,
+                "c",
+                `
+                    self.onmessage = (e) => {
+                        const gl = e.data.canvas.getContext("webgl2");
+                        gl.clearColor(0.07, 0.13, 0.2, 1.0);
+                        gl.clear(gl.COLOR_BUFFER_BIT);
+                        gl.enable(gl.SCISSOR_TEST);
+                        gl.scissor(60, 60, 360, 200);
+                        gl.clearColor(1.0, 0.67, 0.2, 1.0);
+                        gl.clear(gl.COLOR_BUFFER_BIT);
+                        requestAnimationFrame(() => requestAnimationFrame(() => self.postMessage("drawn")));
+                    };
+                `
+            );
+            await page.evaluate(
+                () =>
+                    new Promise((resolve) =>
+                        requestAnimationFrame(() =>
+                            requestAnimationFrame(() => {
+                                // Force the overlay-hidden screenshot fallback path deterministically
+                                // regardless of browser OffscreenCanvas toDataURL readback support.
+                                document.getElementById("c").toDataURL = () => {
+                                    throw new DOMException("fallback to screenshot", "SecurityError");
+                                };
+                                resolve();
+                            })
+                        )
+                    )
+            );
+            const canvas = page.locator("#c");
+
+            // 1. Screenshot succeeds, overlay restore rejects -> checkCanvas must reject rather than passing on the captured PNG.
+            let restoreRejectEvaluateCalls = 0;
+            const pageFailingRestore = {
+                viewportSize: () => page.viewportSize(),
+                screenshot: (...args) => page.screenshot(...args),
+                evaluate: (...args) => {
+                    restoreRejectEvaluateCalls++;
+                    if (restoreRejectEvaluateCalls === 2) {
+                        return Promise.reject(new Error("Execution context was destroyed"));
+                    }
+                    return page.evaluate(...args);
+                },
+            };
+            await assert.rejects(
+                checkCanvas(
+                    pageFailingRestore,
+                    canvas,
+                    { slug: "restore-reject", renderCheck: { settleTimeoutMs: 300 } },
+                    5000,
+                    "canvas 2",
+                    []
+                ),
+                /Execution context was destroyed/
+            );
+            assert.equal(restoreRejectEvaluateCalls, 2);
+
+            // Restore #labelWorker before testing the dual-failure path.
+            await page.evaluate(() => {
+                document.getElementById("labelWorker").style.visibility = "";
+            });
+
+            // 2. Both screenshot and overlay restore reject -> original screenshot error must be preserved.
+            let dualFailEvaluateCalls = 0;
+            const pageFailingBoth = {
+                viewportSize: () => page.viewportSize(),
+                screenshot: () => Promise.reject(new Error("screenshot target crashed")),
+                evaluate: (...args) => {
+                    dualFailEvaluateCalls++;
+                    if (dualFailEvaluateCalls === 2) {
+                        return Promise.reject(new Error("Execution context was destroyed"));
+                    }
+                    return page.evaluate(...args);
+                },
+            };
+            await assert.rejects(captureCanvasPng(pageFailingBoth, canvas, 5000), /screenshot target crashed/);
+            assert.equal(dualFailEvaluateCalls, 2);
+        } finally {
+            await page.evaluate(() => window.__testWorker?.terminate()).catch(() => {});
+            await page.close();
         }
     });
 });

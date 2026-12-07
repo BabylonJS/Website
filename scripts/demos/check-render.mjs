@@ -82,17 +82,30 @@ export const overlaySelector =
 export async function getCanvasVisibility(canvas) {
     return await canvas.evaluate((element) => {
         if (!(element instanceof HTMLElement)) {
-            return { visible: false, hasRect: false, effectiveOpacity: 0, reason: "element is not an HTMLElement" };
+            return {
+                visible: false,
+                hasRect: false,
+                intersectsViewport: false,
+                effectiveOpacity: 0,
+                reason: "element is not an HTMLElement",
+            };
         }
         const rect = element.getBoundingClientRect();
         const hasRect = rect.width > 0 && rect.height > 0;
+        const viewportWidth = window.innerWidth || document.documentElement?.clientWidth || 0;
+        const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0;
+        const visibleLeft = Math.max(0, Math.ceil(rect.left));
+        const visibleTop = Math.max(0, Math.ceil(rect.top));
+        const visibleRight = Math.min(viewportWidth, Math.floor(rect.right));
+        const visibleBottom = Math.min(viewportHeight, Math.floor(rect.bottom));
+        const intersectsViewport = visibleRight > visibleLeft && visibleBottom > visibleTop;
         const elementStyle = window.getComputedStyle(element);
         let effectiveOpacity = 1;
         let current = element;
         while (current) {
             const style = current === element ? elementStyle : window.getComputedStyle(current);
             if (style.display === "none") {
-                return { visible: false, hasRect, effectiveOpacity: 0, reason: "display: none" };
+                return { visible: false, hasRect, intersectsViewport, effectiveOpacity: 0, reason: "display: none" };
             }
             const opacity = Number.parseFloat(style.opacity);
             if (Number.isFinite(opacity)) {
@@ -104,6 +117,7 @@ export async function getCanvasVisibility(canvas) {
             return {
                 visible: false,
                 hasRect,
+                intersectsViewport,
                 effectiveOpacity: 0,
                 reason: `visibility: ${elementStyle.visibility}`,
             };
@@ -112,19 +126,36 @@ export async function getCanvasVisibility(canvas) {
             return {
                 visible: false,
                 hasRect: false,
+                intersectsViewport: false,
                 effectiveOpacity: Number(effectiveOpacity.toFixed(3)),
                 reason: `zero-sized rect (${rect.width}x${rect.height})`,
+            };
+        }
+        if (!intersectsViewport) {
+            return {
+                visible: false,
+                hasRect: true,
+                intersectsViewport: false,
+                effectiveOpacity: Number(effectiveOpacity.toFixed(3)),
+                reason: `outside viewport (${Math.round(rect.left)},${Math.round(rect.top)} ${Math.round(rect.width)}x${Math.round(rect.height)} vs ${viewportWidth}x${viewportHeight})`,
             };
         }
         if (effectiveOpacity < 0.9) {
             return {
                 visible: false,
                 hasRect: true,
+                intersectsViewport: true,
                 effectiveOpacity: Number(effectiveOpacity.toFixed(3)),
                 reason: `effective opacity ${effectiveOpacity.toFixed(3)} < 0.9`,
             };
         }
-        return { visible: true, hasRect: true, effectiveOpacity: Number(effectiveOpacity.toFixed(3)), reason: null };
+        return {
+            visible: true,
+            hasRect: true,
+            intersectsViewport: true,
+            effectiveOpacity: Number(effectiveOpacity.toFixed(3)),
+            reason: null,
+        };
     });
 }
 
@@ -171,20 +202,37 @@ export async function captureCanvasPng(page, canvas, timeoutMs) {
         }
     }, overlaySelector);
 
+    let screenshot;
+    let hasScreenshotError = false;
+    let screenshotError;
     try {
-        return await page.screenshot({ clip, timeout: timeoutMs });
-    } finally {
-        await page
-            .evaluate((selector) => {
-                for (const el of document.querySelectorAll(selector)) {
-                    if (el instanceof HTMLElement) {
-                        el.style.visibility = el.dataset.__prevRenderCheckVisibility || "";
-                        delete el.dataset.__prevRenderCheckVisibility;
-                    }
-                }
-            }, overlaySelector)
-            .catch(() => {});
+        screenshot = await page.screenshot({ clip, timeout: timeoutMs });
+    } catch (error) {
+        hasScreenshotError = true;
+        screenshotError = error;
     }
+
+    try {
+        await page.evaluate((selector) => {
+            for (const el of document.querySelectorAll(selector)) {
+                if (el instanceof HTMLElement) {
+                    el.style.visibility = el.dataset.__prevRenderCheckVisibility || "";
+                    delete el.dataset.__prevRenderCheckVisibility;
+                }
+            }
+        }, overlaySelector);
+    } catch (restoreError) {
+        if (hasScreenshotError) {
+            throw screenshotError;
+        }
+        throw restoreError;
+    }
+
+    if (hasScreenshotError) {
+        throw screenshotError;
+    }
+
+    return screenshot;
 }
 
 export async function sampleCanvas(page, canvas, timeoutMs) {
@@ -399,7 +447,10 @@ export async function checkCanvas(page, locator, demo, timeoutMs, label, targetF
 
     const readAttempt = async () => {
         const visibility = await getCanvasVisibility(locator);
-        const sample = visibility.hasRect ? await sampleCanvas(page, locator, timeoutMs) : emptySample();
+        const sample =
+            visibility.hasRect && visibility.intersectsViewport
+                ? await sampleCanvas(page, locator, timeoutMs)
+                : emptySample();
         const metrics = checkSceneGeometry ? await getSceneRenderMetrics(page) : null;
         return { sample, metrics, visibility };
     };
