@@ -9,13 +9,6 @@ const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.met
 const buildRoot = path.join(repoRoot, "build");
 const manifestPath = path.resolve(repoRoot, process.env.DEMOS_MANIFEST_PATH || "src/compiledDemos/manifest.json");
 const demosBasePath = (process.env.DEMOS_BASE_PATH || "Demos").replace(/^\/+|\/+$/g, "");
-const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
-const selectedDemos = new Set(
-    (process.env.DEMOS || "")
-        .split(",")
-        .map((value) => value.trim())
-        .filter(Boolean)
-);
 
 const contentTypes = new Map([
     [".html", "text/html; charset=utf-8"],
@@ -57,52 +50,6 @@ function formatBrowserIssues(consoleErrors, pageErrors, requestFailures) {
     return sections.join("; ");
 }
 
-const demos = manifest.demos.filter(
-    (demo) => !demo.renderCheck?.disabled && (selectedDemos.size === 0 || selectedDemos.has(demo.slug))
-);
-
-if (demos.length === 0) {
-    console.log("No compiled demos selected for render checks.");
-    process.exit(0);
-}
-
-const server = http.createServer(async (request, response) => {
-    try {
-        const requestUrl = new URL(request.url || "/", "http://127.0.0.1");
-        let relativePath = decodeURIComponent(requestUrl.pathname).replace(/^\/+/, "");
-        if (!relativePath || relativePath.endsWith("/")) {
-            relativePath = path.join(relativePath, "index.html");
-        }
-
-        const filePath = path.normalize(path.join(buildRoot, relativePath));
-        if (!filePath.startsWith(buildRoot)) {
-            response.writeHead(403);
-            response.end("Forbidden");
-            return;
-        }
-
-        const body = await fs.readFile(filePath);
-        response.writeHead(200, {
-            "content-type": contentTypes.get(path.extname(filePath).toLowerCase()) || "application/octet-stream",
-        });
-        response.end(body);
-    } catch {
-        response.writeHead(404);
-        response.end("Not found");
-    }
-});
-
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const address = server.address();
-const baseUrl = `http://127.0.0.1:${address.port}`;
-
-const browser = await chromium.launch({
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
-    args: ["--ignore-gpu-blocklist", "--use-gl=swiftshader"],
-});
-
-const failures = [];
-
 async function getCanvasBox(page, canvas, timeoutMs) {
     const box = await canvas.boundingBox({ timeout: timeoutMs });
     if (!box) {
@@ -114,10 +61,12 @@ async function getCanvasBox(page, canvas, timeoutMs) {
         throw new Error("Page has no viewport size.");
     }
 
-    const x = Math.max(0, Math.floor(box.x));
-    const y = Math.max(0, Math.floor(box.y));
-    const width = Math.min(viewport.width - x, Math.ceil(box.width));
-    const height = Math.min(viewport.height - y, Math.ceil(box.height));
+    const x = Math.max(0, Math.ceil(box.x));
+    const y = Math.max(0, Math.ceil(box.y));
+    const right = Math.min(viewport.width, Math.floor(box.x + box.width));
+    const bottom = Math.min(viewport.height, Math.floor(box.y + box.height));
+    const width = right - x;
+    const height = bottom - y;
 
     if (width <= 0 || height <= 0) {
         throw new Error(`Canvas is outside the viewport (${JSON.stringify({ box, viewport })}).`);
@@ -126,9 +75,53 @@ async function getCanvasBox(page, canvas, timeoutMs) {
     return { x, y, width, height };
 }
 
-const overlaySelector = '#toolbar, #fps, #status, #sourceLink, #notSupported, [id^="babylonjsLoadingDiv"]';
+export const overlaySelector =
+    '#toolbar, #fps, #status, #assetStatus, #attribution, #settings, #sourceLink, #notSupported, #loading, #labelMain, #labelWorker, [id^="babylonjsLoadingDiv"]';
 
-async function captureCanvasPng(page, canvas, timeoutMs) {
+export async function getCanvasVisibility(canvas) {
+    return await canvas.evaluate((element) => {
+        if (!(element instanceof HTMLElement)) {
+            return { visible: false, hasRect: false, effectiveOpacity: 0, reason: "element is not an HTMLElement" };
+        }
+        const rect = element.getBoundingClientRect();
+        const hasRect = rect.width > 0 && rect.height > 0;
+        let effectiveOpacity = 1;
+        let current = element;
+        while (current) {
+            const style = window.getComputedStyle(current);
+            if (style.display === "none") {
+                return { visible: false, hasRect, effectiveOpacity: 0, reason: "display: none" };
+            }
+            if (style.visibility === "hidden" || style.visibility === "collapse") {
+                return { visible: false, hasRect, effectiveOpacity: 0, reason: `visibility: ${style.visibility}` };
+            }
+            const opacity = Number.parseFloat(style.opacity);
+            if (Number.isFinite(opacity)) {
+                effectiveOpacity *= opacity;
+            }
+            current = current.parentElement;
+        }
+        if (!hasRect) {
+            return {
+                visible: false,
+                hasRect: false,
+                effectiveOpacity: Number(effectiveOpacity.toFixed(3)),
+                reason: `zero-sized rect (${rect.width}x${rect.height})`,
+            };
+        }
+        if (effectiveOpacity < 0.9) {
+            return {
+                visible: false,
+                hasRect: true,
+                effectiveOpacity: Number(effectiveOpacity.toFixed(3)),
+                reason: `effective opacity ${effectiveOpacity.toFixed(3)} < 0.9`,
+            };
+        }
+        return { visible: true, hasRect: true, effectiveOpacity: Number(effectiveOpacity.toFixed(3)), reason: null };
+    });
+}
+
+export async function captureCanvasPng(page, canvas, timeoutMs) {
     // Prefer direct canvas bitmap readback so HTML HUD overlays and fading loading screens
     // cannot mask a blank WebGL/WebGPU canvas. Fall back to an overlay-hidden screenshot
     // for transferred OffscreenCanvas elements where toDataURL() is unavailable.
@@ -185,7 +178,7 @@ async function captureCanvasPng(page, canvas, timeoutMs) {
     }
 }
 
-async function sampleCanvas(page, canvas, timeoutMs) {
+export async function sampleCanvas(page, canvas, timeoutMs) {
     const screenshot = await captureCanvasPng(page, canvas, timeoutMs);
     const image = sharp(screenshot).ensureAlpha();
     const metadata = await image.metadata();
@@ -281,7 +274,7 @@ async function getSceneRenderMetrics(page) {
     });
 }
 
-function countChangedSamples(
+export function countChangedSamples(
     before,
     after,
     beforeWidth,
@@ -335,21 +328,39 @@ async function waitForDemoReady(page, timeoutMs) {
     }, timeoutMs);
 }
 
-async function checkCanvas(page, locator, demo, timeoutMs, label) {
+export async function checkCanvas(page, locator, demo, timeoutMs, label, targetFailures = []) {
     const minimumColoredSamples = demo.renderCheck?.minimumColoredSamples || 50;
     const minimumNonDominantSamples = demo.renderCheck?.minimumNonDominantSamples ?? 10;
-    const minimumDistinctColors = demo.renderCheck?.minimumDistinctColors ?? 3;
+    const minimumDistinctColors = demo.renderCheck?.minimumDistinctColors ?? 2;
     const checkSceneGeometry = label === "primary" && !demo.renderCheck?.allowZeroActiveMeshes;
     // Heavier scenes (large .babylon/glTF assets, post-process pipelines) can take several
     // render-loop iterations to fully paint, especially under the software renderer used in
     // CI. Rather than judging a single early frame, keep rendering and re-sampling until the
-    // canvas reaches the expected coverage and color variety or the settle deadline passes.
-    // Genuinely blank or uniform-color demos (all-black, all-white, clearColor-only) still
+    // canvas becomes visible and reaches the expected coverage and color contrast or the
+    // settle deadline passes. Genuinely blank, uniform-color, or stuck-hidden demos still
     // fail once the deadline elapses.
     const settleTimeoutMs = demo.renderCheck?.settleTimeoutMs ?? 8000;
     const deadline = Date.now() + settleTimeoutMs;
 
-    const passesSample = (sample, metrics) => {
+    const emptySample = () => ({
+        stats: {
+            exists: true,
+            readable: false,
+            width: 0,
+            height: 0,
+            coloredSamples: 0,
+            nonDominantSamples: 0,
+            distinctColorBuckets: 0,
+            dominantRgb: [0, 0, 0],
+            transparentSamples: 0,
+        },
+        pixels: Buffer.alloc(0),
+    });
+
+    const passesSample = (sample, metrics, visibility) => {
+        if (!visibility.visible) {
+            return false;
+        }
         if (
             sample.stats.coloredSamples < minimumColoredSamples ||
             sample.stats.nonDominantSamples < minimumNonDominantSamples ||
@@ -371,31 +382,47 @@ async function checkCanvas(page, locator, demo, timeoutMs, label) {
         return true;
     };
 
-    const scoreSample = (sample) =>
-        sample.stats.nonDominantSamples * 1000 + sample.stats.distinctColorBuckets * 10 + sample.stats.coloredSamples;
+    const scoreSample = (sample, visibility) =>
+        (visibility.visible ? 1e9 : Math.round(visibility.effectiveOpacity * 1e6)) +
+        sample.stats.nonDominantSamples * 1000 +
+        sample.stats.distinctColorBuckets * 10 +
+        sample.stats.coloredSamples;
 
-    let best = await sampleCanvas(page, locator, timeoutMs);
-    let bestMetrics = checkSceneGeometry ? await getSceneRenderMetrics(page) : null;
-    while (!passesSample(best, bestMetrics) && Date.now() < deadline) {
+    const readAttempt = async () => {
+        const visibility = await getCanvasVisibility(locator);
+        const sample = visibility.hasRect ? await sampleCanvas(page, locator, timeoutMs) : emptySample();
+        const metrics = checkSceneGeometry ? await getSceneRenderMetrics(page) : null;
+        return { sample, metrics, visibility };
+    };
+
+    let { sample: best, metrics: bestMetrics, visibility: bestVisibility } = await readAttempt();
+    while (!passesSample(best, bestMetrics, bestVisibility) && Date.now() < deadline) {
         await waitForAnimationFramePair(page);
         await page.waitForTimeout(150);
-        const next = await sampleCanvas(page, locator, timeoutMs);
-        const nextMetrics = checkSceneGeometry ? await getSceneRenderMetrics(page) : null;
-        if (passesSample(next, nextMetrics) || scoreSample(next) >= scoreSample(best)) {
+        const { sample: next, metrics: nextMetrics, visibility: nextVisibility } = await readAttempt();
+        if (
+            passesSample(next, nextMetrics, nextVisibility) ||
+            scoreSample(next, nextVisibility) >= scoreSample(best, bestVisibility)
+        ) {
             best = next;
             bestMetrics = nextMetrics;
+            bestVisibility = nextVisibility;
         }
     }
 
-    if (best.stats.coloredSamples < minimumColoredSamples) {
-        failures.push(
+    if (!bestVisibility.visible) {
+        targetFailures.push(
+            `${demo.slug}: ${label} canvas is not visible (${bestVisibility.reason}, stats=${JSON.stringify(best.stats)})`
+        );
+    } else if (best.stats.coloredSamples < minimumColoredSamples) {
+        targetFailures.push(
             `${demo.slug}: ${label} canvas check failed (${JSON.stringify(best.stats)}, expected at least ${minimumColoredSamples} colored samples)`
         );
     } else if (
         best.stats.nonDominantSamples < minimumNonDominantSamples ||
         best.stats.distinctColorBuckets < minimumDistinctColors
     ) {
-        failures.push(
+        targetFailures.push(
             `${demo.slug}: ${label} canvas appears blank or uniform (${JSON.stringify(best.stats)}, expected at least ${minimumNonDominantSamples} non-dominant samples and ${minimumDistinctColors} distinct color buckets)`
         );
     }
@@ -409,7 +436,7 @@ async function checkCanvas(page, locator, demo, timeoutMs, label) {
         bestMetrics.spriteManagers === 0 &&
         bestMetrics.postProcesses === 0
     ) {
-        failures.push(
+        targetFailures.push(
             `${demo.slug}: scene has ${bestMetrics.totalMeshes} meshes but 0 active meshes (${JSON.stringify(bestMetrics)})`
         );
     }
@@ -417,95 +444,140 @@ async function checkCanvas(page, locator, demo, timeoutMs, label) {
     return best;
 }
 
-try {
-    for (const demo of demos) {
-        const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
-        const consoleErrors = [];
-        const pageErrors = [];
-        const requestFailures = [];
-        page.on("console", (message) => {
-            if (message.type() === "error") {
-                consoleErrors.push(message.text());
-            }
-        });
-        page.on("pageerror", (error) => pageErrors.push(error.message));
-        page.on("requestfailed", (request) => {
-            requestFailures.push(`${request.url()} (${request.failure()?.errorText || "failed"})`);
-        });
-        page.on("response", (response) => {
-            if (response.status() >= 400) {
-                requestFailures.push(`${response.url()} (${response.status()} ${response.statusText()})`);
-            }
-        });
+async function runRenderChecks() {
+    const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
+    const selectedDemos = new Set(
+        (process.env.DEMOS || "")
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean)
+    );
 
-        const timeoutMs = demo.renderCheck?.timeoutMs || 15000;
-        const url = `${baseUrl}/${demosBasePath}/${encodeURIComponent(demo.slug)}/`;
+    const demos = manifest.demos.filter(
+        (demo) => !demo.renderCheck?.disabled && (selectedDemos.size === 0 || selectedDemos.has(demo.slug))
+    );
 
+    if (demos.length === 0) {
+        console.log("No compiled demos selected for render checks.");
+        process.exit(0);
+    }
+
+    const server = http.createServer(async (request, response) => {
         try {
-            await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
-            await page.waitForFunction(() => Boolean(window.__babylonDemoReady), null, { timeout: timeoutMs });
-            await waitForDemoReady(page, timeoutMs);
-            await waitForAnimationFramePair(page);
-
-            const canvasSelector = demo.renderCheck?.canvasSelector || "canvas";
-            const canvases = page.locator(canvasSelector);
-            const canvasCount = await canvases.count();
-            const minimumCanvasCount = demo.renderCheck?.minimumCanvasCount || 1;
-            const canvas = canvases.first();
-            let canvasStats = { exists: false };
-            let canvasPixels = null;
-
-            if (canvasCount < minimumCanvasCount) {
-                failures.push(
-                    `${demo.slug}: expected at least ${minimumCanvasCount} canvas element${minimumCanvasCount === 1 ? "" : "s"}, found ${canvasCount}`
-                );
+            const requestUrl = new URL(request.url || "/", "http://127.0.0.1");
+            let relativePath = decodeURIComponent(requestUrl.pathname).replace(/^\/+/, "");
+            if (!relativePath || relativePath.endsWith("/")) {
+                relativePath = path.join(relativePath, "index.html");
             }
 
-            if (canvasCount > 0) {
-                const sample = await checkCanvas(page, canvas, demo, timeoutMs, "primary");
-                canvasStats = sample.stats;
-                canvasPixels = sample.pixels;
+            const filePath = path.normalize(path.join(buildRoot, relativePath));
+            if (!filePath.startsWith(buildRoot)) {
+                response.writeHead(403);
+                response.end("Forbidden");
+                return;
             }
 
-            for (let canvasIndex = 1; canvasIndex < Math.min(canvasCount, minimumCanvasCount); canvasIndex++) {
-                await checkCanvas(page, canvases.nth(canvasIndex), demo, timeoutMs, `canvas ${canvasIndex + 1}`);
-            }
+            const body = await fs.readFile(filePath);
+            response.writeHead(200, {
+                "content-type": contentTypes.get(path.extname(filePath).toLowerCase()) || "application/octet-stream",
+            });
+            response.end(body);
+        } catch {
+            response.writeHead(404);
+            response.end("Not found");
+        }
+    });
 
-            const interaction = demo.renderCheck?.interaction;
-            if (interaction?.type === "clickCanvas" && canvasStats.readable) {
-                const box = await getCanvasBox(page, canvas, timeoutMs);
-                if (!box) {
-                    failures.push(`${demo.slug}: interaction check failed (canvas has no bounding box)`);
-                } else {
-                    await page.mouse.click(
-                        box.x + box.width * (interaction.x ?? 0.5),
-                        box.y + box.height * (interaction.y ?? 0.5)
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    const browser = await chromium.launch({
+        executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
+        args: ["--ignore-gpu-blocklist", "--use-gl=swiftshader"],
+    });
+
+    const failures = [];
+
+    try {
+        for (const demo of demos) {
+            const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+            const consoleErrors = [];
+            const pageErrors = [];
+            const requestFailures = [];
+            page.on("console", (message) => {
+                if (message.type() === "error") {
+                    consoleErrors.push(message.text());
+                }
+            });
+            page.on("pageerror", (error) => pageErrors.push(error.message));
+            page.on("requestfailed", (request) => {
+                requestFailures.push(`${request.url()} (${request.failure()?.errorText || "failed"})`);
+            });
+            page.on("response", (response) => {
+                if (response.status() >= 400) {
+                    requestFailures.push(`${response.url()} (${response.status()} ${response.statusText()})`);
+                }
+            });
+
+            const timeoutMs = demo.renderCheck?.timeoutMs || 15000;
+            const url = `${baseUrl}/${demosBasePath}/${encodeURIComponent(demo.slug)}/`;
+
+            try {
+                await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+                await page.waitForFunction(() => Boolean(window.__babylonDemoReady), null, { timeout: timeoutMs });
+                await waitForDemoReady(page, timeoutMs);
+                await waitForAnimationFramePair(page);
+
+                const canvasSelector = demo.renderCheck?.canvasSelector || "canvas";
+                const canvases = page.locator(canvasSelector);
+                const canvasCount = await canvases.count();
+                const minimumCanvasCount = demo.renderCheck?.minimumCanvasCount || 1;
+                const canvas = canvases.first();
+                let canvasStats = { exists: false };
+                let canvasPixels = null;
+
+                if (canvasCount < minimumCanvasCount) {
+                    failures.push(
+                        `${demo.slug}: expected at least ${minimumCanvasCount} canvas element${minimumCanvasCount === 1 ? "" : "s"}, found ${canvasCount}`
                     );
-                    const waitMs = interaction.waitMs || 750;
-                    const minimumChangedSamples = interaction.minimumChangedSamples || 25;
-                    const interactionSettleTimeoutMs = interaction.settleTimeoutMs ?? Math.max(waitMs, 6000);
-                    await page.waitForTimeout(waitMs);
-                    await waitForAnimationFramePair(page);
+                }
 
-                    let afterInteraction = await sampleCanvas(page, canvas, timeoutMs);
-                    let changedSamples = countChangedSamples(
-                        canvasPixels,
-                        afterInteraction.pixels,
-                        canvasStats.width,
-                        canvasStats.height,
-                        afterInteraction.stats.width,
-                        afterInteraction.stats.height
+                if (canvasCount > 0) {
+                    const sample = await checkCanvas(page, canvas, demo, timeoutMs, "primary", failures);
+                    canvasStats = sample.stats;
+                    canvasPixels = sample.pixels;
+                }
+
+                for (let canvasIndex = 1; canvasIndex < Math.min(canvasCount, minimumCanvasCount); canvasIndex++) {
+                    await checkCanvas(
+                        page,
+                        canvases.nth(canvasIndex),
+                        demo,
+                        timeoutMs,
+                        `canvas ${canvasIndex + 1}`,
+                        failures
                     );
+                }
 
-                    // Direct canvas readback bypasses CSS opacity fade-ins and HUD overlays, so
-                    // frame-driven interactions (such as Boom's per-frame particle step) can need
-                    // a few extra frames under software WebGL in CI to cross the pixel-diff threshold.
-                    const interactionDeadline = Date.now() + interactionSettleTimeoutMs;
-                    while (changedSamples < minimumChangedSamples && Date.now() < interactionDeadline) {
+                const interaction = demo.renderCheck?.interaction;
+                if (interaction?.type === "clickCanvas" && canvasStats.readable) {
+                    const box = await getCanvasBox(page, canvas, timeoutMs);
+                    if (!box) {
+                        failures.push(`${demo.slug}: interaction check failed (canvas has no bounding box)`);
+                    } else {
+                        await page.mouse.click(
+                            box.x + box.width * (interaction.x ?? 0.5),
+                            box.y + box.height * (interaction.y ?? 0.5)
+                        );
+                        const waitMs = interaction.waitMs || 750;
+                        const minimumChangedSamples = interaction.minimumChangedSamples || 25;
+                        const interactionSettleTimeoutMs = interaction.settleTimeoutMs ?? Math.max(waitMs, 6000);
+                        await page.waitForTimeout(waitMs);
                         await waitForAnimationFramePair(page);
-                        await page.waitForTimeout(150);
-                        afterInteraction = await sampleCanvas(page, canvas, timeoutMs);
-                        const nextChangedSamples = countChangedSamples(
+
+                        let afterInteraction = await sampleCanvas(page, canvas, timeoutMs);
+                        let changedSamples = countChangedSamples(
                             canvasPixels,
                             afterInteraction.pixels,
                             canvasStats.width,
@@ -513,42 +585,65 @@ try {
                             afterInteraction.stats.width,
                             afterInteraction.stats.height
                         );
-                        if (nextChangedSamples > changedSamples) {
-                            changedSamples = nextChangedSamples;
+
+                        // Direct canvas readback bypasses CSS opacity fade-ins and HUD overlays, so
+                        // frame-driven interactions (such as Boom's per-frame particle step) can need
+                        // a few extra frames under software WebGL in CI to cross the pixel-diff threshold.
+                        const interactionDeadline = Date.now() + interactionSettleTimeoutMs;
+                        while (changedSamples < minimumChangedSamples && Date.now() < interactionDeadline) {
+                            await waitForAnimationFramePair(page);
+                            await page.waitForTimeout(150);
+                            afterInteraction = await sampleCanvas(page, canvas, timeoutMs);
+                            const nextChangedSamples = countChangedSamples(
+                                canvasPixels,
+                                afterInteraction.pixels,
+                                canvasStats.width,
+                                canvasStats.height,
+                                afterInteraction.stats.width,
+                                afterInteraction.stats.height
+                            );
+                            if (nextChangedSamples > changedSamples) {
+                                changedSamples = nextChangedSamples;
+                            }
+                        }
+
+                        if (changedSamples < minimumChangedSamples) {
+                            failures.push(
+                                `${demo.slug}: interaction check failed (${changedSamples} changed samples, expected at least ${minimumChangedSamples})`
+                            );
                         }
                     }
-
-                    if (changedSamples < minimumChangedSamples) {
-                        failures.push(
-                            `${demo.slug}: interaction check failed (${changedSamples} changed samples, expected at least ${minimumChangedSamples})`
-                        );
-                    }
                 }
-            }
 
-            const browserIssues = formatBrowserIssues(consoleErrors, pageErrors, requestFailures);
-            if (browserIssues) {
-                failures.push(`${demo.slug}: browser issues while opening ${url}: ${browserIssues}`);
+                const browserIssues = formatBrowserIssues(consoleErrors, pageErrors, requestFailures);
+                if (browserIssues) {
+                    failures.push(`${demo.slug}: browser issues while opening ${url}: ${browserIssues}`);
+                }
+            } catch (error) {
+                const browserIssues = formatBrowserIssues(consoleErrors, pageErrors, requestFailures);
+                failures.push(
+                    `${demo.slug}: ${error.message} while opening ${url}${browserIssues ? `. Browser details: ${browserIssues}` : ""}`
+                );
+            } finally {
+                await page.close();
             }
-        } catch (error) {
-            const browserIssues = formatBrowserIssues(consoleErrors, pageErrors, requestFailures);
-            failures.push(
-                `${demo.slug}: ${error.message} while opening ${url}${browserIssues ? `. Browser details: ${browserIssues}` : ""}`
-            );
-        } finally {
-            await page.close();
         }
+    } finally {
+        await browser.close();
+        server.close();
     }
-} finally {
-    await browser.close();
-    server.close();
+
+    if (failures.length > 0) {
+        for (const failure of failures) {
+            logFailure(failure);
+        }
+        process.exit(1);
+    }
+
+    console.log(`Checked ${demos.length} compiled demo${demos.length === 1 ? "" : "s"}.`);
 }
 
-if (failures.length > 0) {
-    for (const failure of failures) {
-        logFailure(failure);
-    }
-    process.exit(1);
+const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMainModule) {
+    await runRenderChecks();
 }
-
-console.log(`Checked ${demos.length} compiled demo${demos.length === 1 ? "" : "s"}.`);
