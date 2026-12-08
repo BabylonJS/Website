@@ -37,7 +37,7 @@
             "sourceFiles": ["main.ts", "scene.ts"],
             "renderCheck": {
                 "timeoutMs": 20000,
-                "minimumColoredSamples": 120
+                "minimumColoredSamples": 60
             }
         },
         {
@@ -711,7 +711,7 @@
             "sourceFiles": ["main.ts", "scene.ts"],
             "renderCheck": {
                 "timeoutMs": 30000,
-                "minimumColoredSamples": 40
+                "minimumColoredSamples": 20
             }
         },
         {

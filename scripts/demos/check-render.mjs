@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import sharp from "sharp";
+import { countForegroundSamples } from "./canvasSampling.mjs";
 
 const repoRoot = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const buildRoot = path.join(repoRoot, "build");
@@ -135,51 +136,7 @@ async function sampleCanvas(page, canvas, timeoutMs) {
     const image = sharp(screenshot).ensureAlpha();
     const metadata = await image.metadata();
     const pixels = await image.raw().toBuffer();
-    let transparentSamples = 0;
-    const step = 12;
-    const samples = [];
-    const bucketCounts = new Map();
-
-    for (let y = 0; y < metadata.height; y += step) {
-        for (let x = 0; x < metadata.width; x += step) {
-            const index = (y * metadata.width + x) * 4;
-            if (pixels[index + 3] === 0) {
-                transparentSamples++;
-                continue;
-            }
-
-            samples.push(index);
-            const bucket = ((pixels[index] >> 4) << 8) | ((pixels[index + 1] >> 4) << 4) | (pixels[index + 2] >> 4);
-            bucketCounts.set(bucket, (bucketCounts.get(bucket) || 0) + 1);
-        }
-    }
-
-    // A sample counts as rendered content when it differs from the dominant (background)
-    // color, so a canvas showing nothing but its clear color fails whatever that color is.
-    let dominantBucket = -1;
-    let dominantCount = 0;
-    for (const [bucket, count] of bucketCounts) {
-        if (count > dominantCount) {
-            dominantBucket = bucket;
-            dominantCount = count;
-        }
-    }
-
-    const background = [
-        ((dominantBucket >> 8) & 15) * 16 + 8,
-        ((dominantBucket >> 4) & 15) * 16 + 8,
-        (dominantBucket & 15) * 16 + 8,
-    ];
-    let coloredSamples = 0;
-    for (const index of samples) {
-        const delta =
-            Math.abs(pixels[index] - background[0]) +
-            Math.abs(pixels[index + 1] - background[1]) +
-            Math.abs(pixels[index + 2] - background[2]);
-        if (delta > 36) {
-            coloredSamples++;
-        }
-    }
+    const { coloredSamples, transparentSamples } = countForegroundSamples(pixels, metadata.width, metadata.height);
 
     return {
         stats: {
