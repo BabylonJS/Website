@@ -1,14 +1,8 @@
 import type { Engine, Scene } from "@babylonjs/core/pure";
 import type { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
-import {
-    LoadSceneAsync,
-    RegisterBabylonFileLoader,
-    RegisterOctreeSceneComponent,
-    SceneLoaderFlags,
-} from "@babylonjs/core/pure";
+import { LoadSceneAsync, RegisterBabylonFileLoader, SceneLoaderFlags } from "@babylonjs/core/pure";
 
 RegisterBabylonFileLoader();
-RegisterOctreeSceneComponent();
 
 export async function createHillValleyScene(engine: Engine): Promise<Scene> {
     SceneLoaderFlags.ForceFullSceneLoadingForIncremental = true;
@@ -17,10 +11,6 @@ export async function createHillValleyScene(engine: Engine): Promise<Scene> {
     scene.lightsEnabled = false;
     if (scene.activeCamera) {
         (scene.activeCamera as FreeCamera).applyGravity = true;
-    }
-    scene.createOrUpdateSelectionOctree();
-    for (const material of scene.materials) {
-        material.checkReadyOnEveryCall = false;
     }
     return scene;
 }

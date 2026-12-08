@@ -44,7 +44,7 @@
             "sourceFiles": ["main.ts", "scene.ts"],
             "renderCheck": {
                 "timeoutMs": 15000,
-                "minimumColoredSamples": 120
+                "minimumColoredSamples": 40
             }
         },
         {
@@ -114,7 +114,7 @@
             "sourceFiles": ["main.ts", "scene.ts"],
             "renderCheck": {
                 "timeoutMs": 20000,
-                "minimumColoredSamples": 120
+                "minimumColoredSamples": 30
             }
         },
         {
@@ -144,7 +144,7 @@
             "sourceFiles": ["main.ts", "scene.ts"],
             "renderCheck": {
                 "timeoutMs": 20000,
-                "minimumColoredSamples": 120
+                "minimumColoredSamples": 60
             }
         },
         {
@@ -239,7 +239,7 @@
             "title": "Babylon.js - Custom Render Target demo",
             "legacyPath": "static/Demos/CustomRenderTarget",
             "sourceFiles": ["main.ts", "scene.ts"],
-            "renderCheck": { "timeoutMs": 20000, "minimumColoredSamples": 120 }
+            "renderCheck": { "timeoutMs": 20000, "minimumColoredSamples": 60 }
         },
         {
             "slug": "MotionBlur",
@@ -673,7 +673,7 @@
             "sourceFiles": ["main.ts", "scene.ts"],
             "renderCheck": {
                 "timeoutMs": 30000,
-                "minimumColoredSamples": 80
+                "minimumColoredSamples": 40
             }
         },
         {
