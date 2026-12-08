@@ -38,6 +38,21 @@ test("equal contrast counts the same at any offset within a bucket", () => {
     assert.deepEqual(new Set(counts), new Set([totalSamples * 0.4]));
 });
 
+test("shading that shares the background bucket does not shift the background", () => {
+    // 51% background, 29% shading, 20% foreground; +1 moves the shading into the next bucket.
+    for (const offset of [0, 1]) {
+        const pixels = frame(gray(6 + offset));
+        let sample = 0;
+        for (let y = 0; y < height; y += sampleStep) {
+            for (let x = 0; x < width; x += sampleStep, sample++) {
+                const value = sample < 20 ? 21 : sample < 49 ? 15 : 6;
+                pixels.set([...gray(value + offset), 255], (y * width + x) * 4);
+            }
+        }
+        assert.equal(countForegroundSamples(pixels, width, height).coloredSamples, 20, `offset ${offset}`);
+    }
+});
+
 test("transparent samples are reported and ignored", () => {
     const pixels = frame(gray(0), gray(0));
     pixels.fill(0);
