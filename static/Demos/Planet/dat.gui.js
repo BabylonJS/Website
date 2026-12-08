@@ -2637,7 +2637,7 @@ dat.GUI = dat.gui.GUI = (function (css, saveDialogueContents, styleSheet, contro
 
 
             for (var index = 0; index < gui.__preset_select.length; index++) {
-                gui.__preset_select[index].innerHTML = gui.__preset_select[index].value;
+                gui.__preset_select[index].textContent = gui.__preset_select[index].value;
             }
 
             gui.preset = this.value;
@@ -2807,7 +2807,7 @@ dat.GUI = dat.gui.GUI = (function (css, saveDialogueContents, styleSheet, contro
 
     function addPresetOption(gui, name, setSelected) {
         var opt = document.createElement('option');
-        opt.innerHTML = name;
+        opt.textContent = name;
         opt.value = name;
         gui.__preset_select.appendChild(opt);
         if (setSelected) {
@@ -2827,9 +2827,9 @@ dat.GUI = dat.gui.GUI = (function (css, saveDialogueContents, styleSheet, contro
         var opt = gui.__preset_select[gui.__preset_select.selectedIndex];
         //    console.log('mark', modified, opt);
         if (modified) {
-            opt.innerHTML = opt.value + "*";
+            opt.textContent = opt.value + "*";
         } else {
-            opt.innerHTML = opt.value;
+            opt.textContent = opt.value;
         }
     }
 
