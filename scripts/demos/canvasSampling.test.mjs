@@ -81,6 +81,50 @@ test("channel medians that combine into an absent color do not hide the foregrou
     assert.equal(countForegroundSamples(pixels, width, height).coloredSamples, 10);
 });
 
+function frameFromSamples(colors) {
+    const pixels = frame(gray(0));
+    let sample = 0;
+    for (let y = 0; y < height; y += sampleStep) {
+        for (let x = 0; x < width; x += sampleStep, sample++) {
+            pixels.set([...colors[sample], 255], (y * width + x) * 4);
+        }
+    }
+    return pixels;
+}
+
+function repeat(entries) {
+    return entries.flatMap(([color, count]) => Array.from({ length: count }, () => color));
+}
+
+test("snapping to an observed color does not erase contrast against the median", () => {
+    // 32% #000a0a, 31% #0a000a, 27% #0a0a04, 10% #191900 subject: 40 from the median, 34 from the snapped color.
+    const colors = repeat([
+        [[25, 25, 0], 10],
+        [[0, 10, 10], 32],
+        [[10, 0, 10], 31],
+        [[10, 10, 4], 27],
+    ]);
+    assert.equal(countForegroundSamples(frameFromSamples(colors), width, height).coloredSamples, 10);
+});
+
+test("tied background colors give the same count in any sample order", () => {
+    // 30% each of #000a0a, #0a000a, #0a0a00 tie for the background; 10% #1a1704 subject.
+    const entries = [
+        [[0, 10, 10], 30],
+        [[10, 0, 10], 30],
+        [[10, 10, 0], 30],
+        [[26, 23, 4], 10],
+    ];
+    const forward = countForegroundSamples(frameFromSamples(repeat(entries)), width, height).coloredSamples;
+    const reversed = countForegroundSamples(
+        frameFromSamples(repeat([...entries].reverse())),
+        width,
+        height
+    ).coloredSamples;
+    assert.equal(forward, reversed);
+    assert.equal(forward, 10);
+});
+
 test("transparent samples are reported and ignored", () => {
     const pixels = frame(gray(0), gray(0));
     pixels.fill(0);
