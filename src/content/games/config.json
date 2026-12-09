@@ -769,6 +769,24 @@
                             "url": "./assets/img/spaceRanger.jpg",
                             "alt": "Space Ranger artwork with an armored ranger firing a blaster from a hoverboard above a neon city"
                         }
+                    },
+                    {
+                        "desc": "One Fairway Golf",
+                        "author": "by Bloom Commerce LLC",
+                        "link": "https://onefairwaygolf.com/",
+                        "img": {
+                            "url": "./assets/img/oneFairwayGolf.jpg",
+                            "alt": "A golfer preparing a tee shot beside a lake with pine forests and snow-capped mountains in One Fairway Golf"
+                        }
+                    },
+                    {
+                        "desc": "RogueSplit",
+                        "author": "by André Frélicot",
+                        "link": "https://roguesplit.com/",
+                        "img": {
+                            "url": "./assets/img/rogueSplit.jpg",
+                            "alt": "RogueSplit cover artwork with a flying saucer, colorful ball characters, and a barrier-firing spacecraft"
+                        }
                     }
                 ]
             }
