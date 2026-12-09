@@ -7,10 +7,10 @@ function bucketOf(pixels, index) {
 
 /**
  * Counts grid samples of an RGBA buffer that differ from the background, so a canvas showing
- * nothing but its clear color fails whatever that color is. The background is the per-channel
- * weighted median of the observed samples in the most common quantized bucket. Unlike the bucket
- * center, mean, or exact-color mode, it stays on the background when the background is split across
- * nearby shades or shares its bucket with shading.
+ * nothing but its clear color fails whatever that color is. The background is the observed color
+ * nearest the per-channel weighted median of the samples in the most common quantized bucket.
+ * Unlike the bucket center, mean, exact-color mode, or raw median, it stays on a real background
+ * color when the background is split across nearby shades or shares its bucket with shading.
  */
 export function countForegroundSamples(pixels, width, height, step = sampleStep) {
     let transparentSamples = 0;
@@ -55,7 +55,7 @@ export function countForegroundSamples(pixels, width, height, step = sampleStep)
         }
     }
 
-    const background = channelCounts.map((counts) => {
+    const median = channelCounts.map((counts) => {
         let seen = 0;
         for (let value = 0; value < 256; value++) {
             seen += counts[value];
@@ -65,6 +65,29 @@ export function countForegroundSamples(pixels, width, height, step = sampleStep)
         }
         return 255;
     });
+
+    // Independent channel medians can combine into a color that never appears, so compare against
+    // the observed color nearest the median (ties go to the more frequent color).
+    let backgroundColor = 0;
+    let bestDistance = Infinity;
+    let bestCount = 0;
+    for (const [color, count] of colorCounts) {
+        const bucket = ((color >> 20) << 8) | (((color >> 12) & 15) << 4) | ((color >> 4) & 15);
+        if (bucket !== dominantBucket) {
+            continue;
+        }
+        const distance =
+            Math.abs((color >> 16) - median[0]) +
+            Math.abs(((color >> 8) & 255) - median[1]) +
+            Math.abs((color & 255) - median[2]);
+        if (distance < bestDistance || (distance === bestDistance && count > bestCount)) {
+            backgroundColor = color;
+            bestDistance = distance;
+            bestCount = count;
+        }
+    }
+
+    const background = [backgroundColor >> 16, (backgroundColor >> 8) & 255, backgroundColor & 255];
     let coloredSamples = 0;
     for (let y = 0; y < height; y += step) {
         for (let x = 0; x < width; x += step) {

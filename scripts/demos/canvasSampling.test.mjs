@@ -68,6 +68,19 @@ test("a background split across nearby shades is still found", () => {
     }
 });
 
+test("channel medians that combine into an absent color do not hide the foreground", () => {
+    // 40% black, 30% #0a0f00, 20% #0a000f, 10% #180909 subject: the raw medians form absent #0a0000.
+    const pixels = frame(gray(0));
+    let sample = 0;
+    for (let y = 0; y < height; y += sampleStep) {
+        for (let x = 0; x < width; x += sampleStep, sample++) {
+            const color = sample < 10 ? [24, 9, 9] : sample < 30 ? [10, 0, 15] : sample < 60 ? [10, 15, 0] : gray(0);
+            pixels.set([...color, 255], (y * width + x) * 4);
+        }
+    }
+    assert.equal(countForegroundSamples(pixels, width, height).coloredSamples, 10);
+});
+
 test("transparent samples are reported and ignored", () => {
     const pixels = frame(gray(0), gray(0));
     pixels.fill(0);
