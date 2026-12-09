@@ -11,7 +11,8 @@ function bucketOf(pixels, index) {
  * nearest the per-channel weighted median of the samples in the most common quantized bucket.
  * Unlike the bucket center, mean, exact-color mode, or raw median, it stays on a real background
  * color when the background is split across nearby shades or shares its bucket with shading.
- * Samples outside that bucket also count when they contrast with the median itself.
+ * Samples outside that bucket also count when they contrast with both the median and at least one
+ * observed background shade.
  */
 export function countForegroundSamples(pixels, width, height, step = sampleStep) {
     let transparentSamples = 0;
@@ -36,7 +37,8 @@ export function countForegroundSamples(pixels, width, height, step = sampleStep)
     let dominantBucket = -1;
     let dominantBucketCount = 0;
     for (const [bucket, count] of bucketCounts) {
-        if (count > dominantBucketCount) {
+        // Equal counts go to the lower bucket ID so the result never depends on sample order.
+        if (count > dominantBucketCount || (count === dominantBucketCount && bucket < dominantBucket)) {
             dominantBucket = bucket;
             dominantBucketCount = count;
         }
@@ -73,11 +75,13 @@ export function countForegroundSamples(pixels, width, height, step = sampleStep)
     let backgroundColor = 0;
     let bestDistance = Infinity;
     let bestCount = 0;
+    const backgroundShades = [];
     for (const [color, count] of colorCounts) {
         const bucket = ((color >> 20) << 8) | (((color >> 12) & 15) << 4) | ((color >> 4) & 15);
         if (bucket !== dominantBucket) {
             continue;
         }
+        backgroundShades.push([color >> 16, (color >> 8) & 255, color & 255]);
         const distance =
             Math.abs((color >> 16) - median[0]) +
             Math.abs(((color >> 8) & 255) - median[1]) +
@@ -106,14 +110,26 @@ export function countForegroundSamples(pixels, width, height, step = sampleStep)
                 Math.abs(pixels[index + 1] - background[1]) +
                 Math.abs(pixels[index + 2] - background[2]);
             // Snapping to an observed color can move the reference toward a subject, so samples
-            // outside the background bucket also count when they contrast with the median.
-            const medianDelta =
-                bucketOf(pixels, index) === dominantBucket
-                    ? 0
-                    : Math.abs(pixels[index] - median[0]) +
-                      Math.abs(pixels[index + 1] - median[1]) +
-                      Math.abs(pixels[index + 2] - median[2]);
-            if (delta > contrastThreshold || medianDelta > contrastThreshold) {
+            // outside the background bucket also count when they contrast with the median. The
+            // median itself may be synthetic, so that contrast must also hold against at least one
+            // real background shade.
+            let medianContrast = false;
+            if (delta <= contrastThreshold && bucketOf(pixels, index) !== dominantBucket) {
+                const medianDelta =
+                    Math.abs(pixels[index] - median[0]) +
+                    Math.abs(pixels[index + 1] - median[1]) +
+                    Math.abs(pixels[index + 2] - median[2]);
+                medianContrast =
+                    medianDelta > contrastThreshold &&
+                    backgroundShades.some(
+                        (shade) =>
+                            Math.abs(pixels[index] - shade[0]) +
+                                Math.abs(pixels[index + 1] - shade[1]) +
+                                Math.abs(pixels[index + 2] - shade[2]) >
+                            contrastThreshold
+                    );
+            }
+            if (delta > contrastThreshold || medianContrast) {
                 coloredSamples++;
             }
         }

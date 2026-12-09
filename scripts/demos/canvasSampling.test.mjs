@@ -125,6 +125,36 @@ test("tied background colors give the same count in any sample order", () => {
     assert.equal(forward, 10);
 });
 
+test("median-only contrast must also hold against a real background shade", () => {
+    // 30% each of #101f1f, #1f101f, #1f1f10 and 10% #10100f: no sampled pair is more than 31 apart,
+    // but the synthetic median #1f1f1f is 46 from #10100f.
+    const colors = repeat([
+        [[16, 16, 15], 10],
+        [[16, 31, 31], 30],
+        [[31, 16, 31], 30],
+        [[31, 31, 16], 30],
+    ]);
+    assert.equal(countForegroundSamples(frameFromSamples(colors), width, height).coloredSamples, 0);
+});
+
+test("tied background buckets give the same count in any sample order", () => {
+    // One bucket holds 16% #000a0a, 15% #0a000a, 14% #0a0a04; another holds 45% #0f1100; 10% #191900 subject.
+    const entries = [
+        [[0, 10, 10], 16],
+        [[10, 0, 10], 15],
+        [[10, 10, 4], 14],
+        [[15, 17, 0], 45],
+        [[25, 25, 0], 10],
+    ];
+    const forward = countForegroundSamples(frameFromSamples(repeat(entries)), width, height).coloredSamples;
+    const reversed = countForegroundSamples(
+        frameFromSamples(repeat([...entries].reverse())),
+        width,
+        height
+    ).coloredSamples;
+    assert.equal(forward, reversed);
+});
+
 test("transparent samples are reported and ignored", () => {
     const pixels = frame(gray(0), gray(0));
     pixels.fill(0);
