@@ -53,6 +53,21 @@ test("shading that shares the background bucket does not shift the background", 
     }
 });
 
+test("a background split across nearby shades is still found", () => {
+    // 26% and 25% background shades, 29% shading, 20% foreground, at two offsets.
+    for (const offset of [0, 1]) {
+        const pixels = frame(gray(6 + offset));
+        let sample = 0;
+        for (let y = 0; y < height; y += sampleStep) {
+            for (let x = 0; x < width; x += sampleStep, sample++) {
+                const value = sample < 20 ? 24 : sample < 49 ? 15 : sample < 74 ? 7 : 6;
+                pixels.set([...gray(value + offset), 255], (y * width + x) * 4);
+            }
+        }
+        assert.equal(countForegroundSamples(pixels, width, height).coloredSamples, 20, `offset ${offset}`);
+    }
+});
+
 test("transparent samples are reported and ignored", () => {
     const pixels = frame(gray(0), gray(0));
     pixels.fill(0);

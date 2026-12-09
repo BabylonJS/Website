@@ -7,9 +7,10 @@ function bucketOf(pixels, index) {
 
 /**
  * Counts grid samples of an RGBA buffer that differ from the background, so a canvas showing
- * nothing but its clear color fails whatever that color is. The background is the most frequent
- * exact color inside the most common quantized bucket, so neither the bucket center nor nearby
- * shading that shares the bucket can shift it.
+ * nothing but its clear color fails whatever that color is. The background is the per-channel
+ * weighted median of the observed samples in the most common quantized bucket. Unlike the bucket
+ * center, mean, or exact-color mode, it stays on the background when the background is split across
+ * nearby shades or shares its bucket with shading.
  */
 export function countForegroundSamples(pixels, width, height, step = sampleStep) {
     let transparentSamples = 0;
@@ -44,17 +45,26 @@ export function countForegroundSamples(pixels, width, height, step = sampleStep)
         return { coloredSamples: 0, transparentSamples };
     }
 
-    let backgroundColor = 0;
-    let backgroundCount = 0;
+    const channelCounts = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
     for (const [color, count] of colorCounts) {
         const bucket = ((color >> 20) << 8) | (((color >> 12) & 15) << 4) | ((color >> 4) & 15);
-        if (bucket === dominantBucket && count > backgroundCount) {
-            backgroundColor = color;
-            backgroundCount = count;
+        if (bucket === dominantBucket) {
+            channelCounts[0][color >> 16] += count;
+            channelCounts[1][(color >> 8) & 255] += count;
+            channelCounts[2][color & 255] += count;
         }
     }
 
-    const background = [backgroundColor >> 16, (backgroundColor >> 8) & 255, backgroundColor & 255];
+    const background = channelCounts.map((counts) => {
+        let seen = 0;
+        for (let value = 0; value < 256; value++) {
+            seen += counts[value];
+            if (seen * 2 >= dominantBucketCount) {
+                return value;
+            }
+        }
+        return 255;
+    });
     let coloredSamples = 0;
     for (let y = 0; y < height; y += step) {
         for (let x = 0; x < width; x += step) {
