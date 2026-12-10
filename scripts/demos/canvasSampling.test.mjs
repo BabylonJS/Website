@@ -137,7 +137,7 @@ test("median-only contrast must also hold against a real background shade", () =
     assert.equal(countForegroundSamples(frameFromSamples(colors), width, height).coloredSamples, 0);
 });
 
-test("tied background buckets give the same count in any sample order", () => {
+test("tied background buckets score the subject in any sample order", () => {
     // One bucket holds 16% #000a0a, 15% #0a000a, 14% #0a0a04; another holds 45% #0f1100; 10% #191900 subject.
     const entries = [
         [[0, 10, 10], 16],
@@ -146,16 +146,12 @@ test("tied background buckets give the same count in any sample order", () => {
         [[15, 17, 0], 45],
         [[25, 25, 0], 10],
     ];
-    const forward = countForegroundSamples(frameFromSamples(repeat(entries)), width, height).coloredSamples;
-    const reversed = countForegroundSamples(
-        frameFromSamples(repeat([...entries].reverse())),
-        width,
-        height
-    ).coloredSamples;
-    assert.equal(forward, reversed);
+    for (const order of [entries, [...entries].reverse()]) {
+        assert.equal(countForegroundSamples(frameFromSamples(repeat(order)), width, height).coloredSamples, 10);
+    }
 });
 
-test("tied buckets prefer the flat clear color over mixed shading", () => {
+test("tied buckets still find a flat clear color next to mixed shading", () => {
     // 35% #101010 clear color, 30% #100f10 nearby background, 25% #0a0a0a shading, 10% #000000 detail.
     const entries = [
         [[16, 16, 16], 35],

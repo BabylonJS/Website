@@ -8,7 +8,8 @@ function bucketOf(pixels, index) {
 /**
  * Counts grid samples of an RGBA buffer that differ from the background, so a canvas showing
  * nothing but its clear color fails whatever that color is. The background is the observed color
- * nearest the per-channel weighted median of the samples in the most common quantized bucket.
+ * nearest the per-channel weighted median of the samples in the most common quantized bucket; when
+ * buckets tie, each is tried and the highest count wins.
  * Unlike the bucket center, mean, exact-color mode, or raw median, it stays on a real background
  * color when the background is split across nearby shades or shares its bucket with shading.
  * Samples outside that bucket also count when they contrast with both the median and at least one
@@ -34,36 +35,27 @@ export function countForegroundSamples(pixels, width, height, step = sampleStep)
         }
     }
 
-    // Each bucket's strongest exact color separates a flat clear color from mixed shading when
-    // bucket counts tie.
-    const bucketPeaks = new Map();
-    for (const [color, count] of colorCounts) {
-        const bucket = ((color >> 20) << 8) | (((color >> 12) & 15) << 4) | ((color >> 4) & 15);
-        bucketPeaks.set(bucket, Math.max(bucketPeaks.get(bucket) || 0, count));
+    let topCount = 0;
+    for (const count of bucketCounts.values()) {
+        topCount = Math.max(topCount, count);
     }
 
-    let dominantBucket = -1;
-    let dominantBucketCount = 0;
-    let dominantPeak = 0;
+    // When several buckets tie for most samples, any of them may be the background. Score each
+    // and keep the best, so the result never depends on sample order and a tie cannot hide a subject.
+    let coloredSamples = 0;
     for (const [bucket, count] of bucketCounts) {
-        // Ties go to the stronger exact color, then the lower bucket ID, so the result never
-        // depends on sample order.
-        const peak = bucketPeaks.get(bucket);
-        if (
-            count > dominantBucketCount ||
-            (count === dominantBucketCount &&
-                (peak > dominantPeak || (peak === dominantPeak && bucket < dominantBucket)))
-        ) {
-            dominantBucket = bucket;
-            dominantBucketCount = count;
-            dominantPeak = peak;
+        if (count === topCount) {
+            coloredSamples = Math.max(
+                coloredSamples,
+                scoreAgainstBucket(pixels, width, height, step, colorCounts, bucket, count)
+            );
         }
     }
 
-    if (dominantBucket < 0) {
-        return { coloredSamples: 0, transparentSamples };
-    }
+    return { coloredSamples, transparentSamples };
+}
 
+function scoreAgainstBucket(pixels, width, height, step, colorCounts, dominantBucket, dominantBucketCount) {
     const channelCounts = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
     for (const [color, count] of colorCounts) {
         const bucket = ((color >> 20) << 8) | (((color >> 12) & 15) << 4) | ((color >> 4) & 15);
@@ -151,5 +143,5 @@ export function countForegroundSamples(pixels, width, height, step = sampleStep)
         }
     }
 
-    return { coloredSamples, transparentSamples };
+    return coloredSamples;
 }
