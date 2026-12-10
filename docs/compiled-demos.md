@@ -294,7 +294,7 @@ Each demo page should include a small source link at the bottom of the viewport:
 
 ## Render Checks
 
-`npm run demos:check` serves the `build/` directory locally, opens each compiled demo with Playwright Chromium, waits for `window.__babylonDemoReady`, screenshots the canvas, samples pixels with Sharp, and fails if the canvas is blank or browser errors were reported.
+`npm run demos:check` serves the `build/` directory locally, opens each compiled demo with Playwright Chromium, waits for `window.__babylonDemoReady`, screenshots the canvas, samples pixels with Sharp, and fails if the canvas is blank or browser errors were reported. Page overlays (toolbar, fps counter, source link) are hidden while sampling, and `minimumColoredSamples` counts samples that differ from the dominant background color, so a canvas showing only its clear color fails whatever that color is. The check also fails when the demo scene has meshes but none are active (unless it renders particles or sprites), which catches scenes that cull everything. The sampling math lives in `scripts/demos/canvasSampling.mjs` and has browser-free regression tests (`npm run demos:check:test`, also run by `demos:ci`).
 
 `npm run demos:smoke` is the lighter companion check. It also serves `build/` and opens each compiled demo in Playwright, but it only waits for demo readiness and fails on console errors, page errors, or failed requests. It does not screenshot or sample canvas pixels, so it is useful as a quick browser/runtime sanity check before running the render check.
 
