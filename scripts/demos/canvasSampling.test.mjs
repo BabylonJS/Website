@@ -155,6 +155,19 @@ test("tied background buckets give the same count in any sample order", () => {
     assert.equal(forward, reversed);
 });
 
+test("tied buckets prefer the flat clear color over mixed shading", () => {
+    // 35% #101010 clear color, 30% #100f10 nearby background, 25% #0a0a0a shading, 10% #000000 detail.
+    const entries = [
+        [[16, 16, 16], 35],
+        [[16, 15, 16], 30],
+        [[10, 10, 10], 25],
+        [[0, 0, 0], 10],
+    ];
+    for (const order of [entries, [...entries].reverse()]) {
+        assert.equal(countForegroundSamples(frameFromSamples(repeat(order)), width, height).coloredSamples, 10);
+    }
+});
+
 test("transparent samples are reported and ignored", () => {
     const pixels = frame(gray(0), gray(0));
     pixels.fill(0);

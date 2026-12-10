@@ -34,13 +34,29 @@ export function countForegroundSamples(pixels, width, height, step = sampleStep)
         }
     }
 
+    // Each bucket's strongest exact color separates a flat clear color from mixed shading when
+    // bucket counts tie.
+    const bucketPeaks = new Map();
+    for (const [color, count] of colorCounts) {
+        const bucket = ((color >> 20) << 8) | (((color >> 12) & 15) << 4) | ((color >> 4) & 15);
+        bucketPeaks.set(bucket, Math.max(bucketPeaks.get(bucket) || 0, count));
+    }
+
     let dominantBucket = -1;
     let dominantBucketCount = 0;
+    let dominantPeak = 0;
     for (const [bucket, count] of bucketCounts) {
-        // Equal counts go to the lower bucket ID so the result never depends on sample order.
-        if (count > dominantBucketCount || (count === dominantBucketCount && bucket < dominantBucket)) {
+        // Ties go to the stronger exact color, then the lower bucket ID, so the result never
+        // depends on sample order.
+        const peak = bucketPeaks.get(bucket);
+        if (
+            count > dominantBucketCount ||
+            (count === dominantBucketCount &&
+                (peak > dominantPeak || (peak === dominantPeak && bucket < dominantBucket)))
+        ) {
             dominantBucket = bucket;
             dominantBucketCount = count;
+            dominantPeak = peak;
         }
     }
 
