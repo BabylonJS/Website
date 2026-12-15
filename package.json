@@ -32,25 +32,25 @@
     "license": "Apache2",
     "dependencies": {
         "@11ty/eleventy": "^3.1.8",
-        "sharp": "^0.35.5"
+        "sharp": "^0.35.6"
     },
     "devDependencies": {
-        "@babylonjs/core": "^9.37.2",
-        "@babylonjs/gui": "^9.37.2",
+        "@babylonjs/core": "^9.39.0",
+        "@babylonjs/gui": "^9.39.0",
         "@babylonjs/havok": "^1.3.14",
-        "@babylonjs/inspector": "^9.37.2",
-        "@babylonjs/loaders": "^9.37.2",
-        "@babylonjs/materials": "^9.37.2",
-        "@babylonjs/procedural-textures": "^9.37.2",
+        "@babylonjs/inspector": "^9.39.0",
+        "@babylonjs/loaders": "^9.39.0",
+        "@babylonjs/materials": "^9.39.0",
+        "@babylonjs/procedural-textures": "^9.39.0",
         "@eslint/js": "^10.0.1",
         "@types/earcut": "^3.2.4",
         "earcut": "^3.2.4",
-        "eslint": "^10.15.0",
-        "globals": "^17.14.0",
-        "playwright": "^1.65.1",
-        "prettier": "^3.10.1",
+        "eslint": "^10.16.0",
+        "globals": "^17.15.0",
+        "playwright": "^1.65.2",
+        "prettier": "^3.10.2",
         "typescript": "^6.0.3",
-        "typescript-eslint": "^8.73.0",
-        "vite": "^8.3.8"
+        "typescript-eslint": "^8.75.0",
+        "vite": "^8.4.2"
     }
 }
